@@ -4,6 +4,7 @@
 
 #include "CDMSingle.hpp"
 #include "src/core/CDMGlobals.hpp"
+#include "src/core/NeoChatClient.hpp"
 #include "src/core/StartupRequests.hpp"
 
 namespace {
@@ -114,6 +115,8 @@ void CDM::processVsidRequests() {
 
 void CDM::OnTimer(int Counter) {
     updateBridge();
+    // Repeated, as NeoChat may be loaded after CDM or reloaded
+    if (Counter % 10 == 0) neochat::registerCommands();
 
     FuncBuffer = 0;
     blink = !blink;
