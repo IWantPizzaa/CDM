@@ -16,16 +16,31 @@ using namespace std;
 using namespace EuroScopePlugIn;
 using namespace pugi;
 
+bool CDM::isActiveDepartureAirport(const string& airport) {
+    // Walking the sector file is slow and the runway dialog rarely changes, so rescan every few seconds.
+    static std::unordered_set<string> activeAirports;
+    static auto lastScan = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastScan > std::chrono::seconds(5)) {
+        lastScan = now;
+        activeAirports.clear();
+        for (CSectorElement element = SectorFileElementSelectFirst(SECTOR_ELEMENT_AIRPORT); element.IsValid();
+             element = SectorFileElementSelectNext(element, SECTOR_ELEMENT_AIRPORT)) {
+            if (element.IsElementActive(true)) {
+                activeAirports.insert(string(element.GetName()).substr(0, 4));
+            }
+        }
+    }
+    return activeAirports.find(airport) != activeAirports.end();
+}
+
+// The CDM calculation lives in OnGetTagItem, which EuroScope only calls for displayed tag items. Run it from
+// OnTimer for every relevant departure so that slotList, and the bridge data built from it, stay up to date
+// without a list showing CDM columns and without a radar screen CDM is allowed to draw on.
 void CDM::refreshFlightTimes() {
     if (GetConnectionType() == CONNECTION_TYPE_NO) {
         return;
     }
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastFlightTimesRefresh_ < std::chrono::seconds(1)) {
-        return;
-    }
-    lastFlightTimesRefresh_ = now;
 
     try {
         for (auto flightPlan = FlightPlanSelectFirst(); flightPlan.IsValid();
@@ -35,12 +50,17 @@ void CDM::refreshFlightTimes() {
             }
             string origin = flightPlan.GetFlightPlanData().GetOrigin();
             boost::to_upper(origin);
-            if (std::find(CDMairports.begin(), CDMairports.end(), origin) == CDMairports.end()) {
+            const bool cdmAirport = isCdmAirport(origin);
+            if (!cdmAirport && !isActiveDepartureAirport(origin)) {
                 continue;
             }
 
             CRadarTarget radarTarget = RadarTargetSelect(flightPlan.GetCallsign());
             if (!updateFlightRange(flightPlan, radarTarget)) {
+                continue;
+            }
+            // Non-CDM airports: only departures still on the ground, as in a departure list
+            if (!cdmAirport && radarTarget.GetPosition().GetReportedGS() > 50) {
                 continue;
             }
 

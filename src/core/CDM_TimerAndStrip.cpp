@@ -113,6 +113,8 @@ void CDM::processVsidRequests() {
 }
 
 void CDM::OnTimer(int Counter) {
+    refreshMasterAirports();
+    refreshFlightTimes();
     updateBridge();
 
     FuncBuffer = 0;

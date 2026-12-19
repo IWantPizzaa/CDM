@@ -436,6 +436,8 @@ class CDM : public EuroScopePlugIn::CPlugIn {
 
     void refreshMasterAirports();
 
+    bool isActiveDepartureAirport(const string& airport);
+
     void refreshFlightTimes();
 
     void processVsidRequests();
@@ -476,7 +478,6 @@ class CDM : public EuroScopePlugIn::CPlugIn {
     void shutdownBridge();
 
     std::shared_ptr<interfaces::IRestClient> restclient_;
-    std::chrono::steady_clock::time_point lastFlightTimesRefresh_{};
 
     std::size_t activeAsyncTasks_ = 0;
     bool shuttingDown_ = false;
