@@ -85,7 +85,9 @@ class CDM : public EuroScopePlugIn::CPlugIn {
     void sendAtfcmPrivateMessageToPilotCon(std::vector<std::string> flight);
     bool sendAtfcmPrivateMessageToPilot(vector<string> flight);
     void sendCdmMessageToPilot(string callsign);
-    bool sendCdmPrivateMessageToPilot(string message);
+    // Sends ".msg <callsign> <text>" through NeoChat when available, else through EuroScope. UI thread only.
+    void sendPrivateMessageToPilot(const string& callsign, const string& text);
+    bool typePrivateMessageInEuroScope(string message);
     vector<string> getCDMAirports();
 
     string getFilterFlightsText();

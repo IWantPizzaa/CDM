@@ -6,6 +6,7 @@
 
 #include "CDMSingle.hpp"
 #include "src/core/CDMGlobals.hpp"
+#include "src/core/NeoChatClient.hpp"
 
 static void replaceMessageToken(std::string& message, const std::string& token, const std::string& value) {
     size_t position = 0;
@@ -90,14 +91,14 @@ static void TypeTextInstant(const std::string& text) {
 
 void CDM::sendAtfcmPrivateMessageToPilotCon(std::vector<std::string> flight) {
     if (flight.empty()) return;
-    {
-        std::lock_guard<std::mutex> lock(relevantFlightsMutex);
-        for (auto& row : relevantFlights) {
-            if (row.size() > 11 && row[0] == flight[0]) row[11] = "true";
-        }
-    }
 
-    runDetachedTask(&CDM::sendAtfcmPrivateMessageToPilot, flight);
+    // Stays on the UI thread, as NeoChat requires; the slow parts run detached
+    if (!sendAtfcmPrivateMessageToPilot(flight)) return;
+
+    std::lock_guard<std::mutex> lock(relevantFlightsMutex);
+    for (auto& row : relevantFlights) {
+        if (row.size() > 11 && row[0] == flight[0]) row[11] = "true";
+    }
 }
 
 bool CDM::sendAtfcmPrivateMessageToPilot(std::vector<std::string> flight) {
@@ -145,9 +146,7 @@ bool CDM::sendAtfcmPrivateMessageToPilot(std::vector<std::string> flight) {
         return false;
     }
 
-    message = ".msg " + flight[0] + " " + message;
-    TypeTextInstant(message);
-    SendEnter();
+    sendPrivateMessageToPilot(flight[0], message);
 
     return true;
 }
@@ -171,6 +170,7 @@ void CDM::sendCdmMessageToPilot(string callsign) {
 
     if (!correctPosition) {
         sendMessage("You are not in a position able to send CDM messages to pilots.");
+        return;
     }
     {
         std::lock_guard<std::mutex> lock(messagesSentMutex);
@@ -179,14 +179,19 @@ void CDM::sendCdmMessageToPilot(string callsign) {
         }
     }
 
-    string msg = ".msg " + callsign + " " + pm_message;
-
     runDetachedTask(&CDM::setCdmSts, callsign, "INFORMED/1");
 
-    runDetachedTask(&CDM::sendCdmPrivateMessageToPilot, msg);
+    sendPrivateMessageToPilot(callsign, pm_message);
 }
 
-bool CDM::sendCdmPrivateMessageToPilot(string message) {
+void CDM::sendPrivateMessageToPilot(const string& callsign, const string& text) {
+    const string line = ".msg " + callsign + " " + text;
+    if (neochat::submitLine(line)) return;
+
+    runDetachedTask(&CDM::typePrivateMessageInEuroScope, line);
+}
+
+bool CDM::typePrivateMessageInEuroScope(string message) {
     TypeTextInstant(message);
     SendEnter();
 
