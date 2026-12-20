@@ -1,4 +1,24 @@
-# CDM 2.32d
+# CDM 2.33.1c
+
+Windows x86 (32-bit) prerelease for EuroScope. Integrates the official changes
+through `rpuig2001/CDM` commit `c87ed5d9` (2.33.1b in the plugin) and fork PRs
+#6 and #7. The fork's API authentication, Plugin Bridge and 2.32d crash fixes
+remain included.
+
+- Upstream: second-level departure slot spacing, Event Slot Indicator, corrected
+  block eligibility, CTOT remarks, slave ATOT/TTOT display, startup requests,
+  de-ice requests and concurrency fixes. The latest upstream de-ice work is
+  included as published on its `master` branch.
+- PR #6: optional NeoChat messages and command autocomplete, plus fixes to
+  refused ATFCM messages and VDGS PM eligibility.
+- PR #7: CDM flight data reaches the Plugin Bridge without displaying CDM tag
+  items. Active non-CDM departure airports are included for aircraft on the
+  ground.
+
+The XML configuration is unchanged. Build and automated tests pass; live
+EuroScope validation, including NeoChat API 4 integration, is still pending.
+
+## Previous release: 2.32d
 
 Windows x86 (32-bit) beta for EuroScope. Fixes the access violation observed
 after connecting with 2.32c: a background save copied the Master-airport list
