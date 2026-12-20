@@ -32,6 +32,10 @@ and load it in EuroScope through **Other Settings > Plug-ins > Load**. Do not
 place a private copy of the bridge DLL in the CDM distribution. Verify the
 connection with `.esb providers`; CDM is registered as `com.viffsys.cdm`.
 
+Data is published once per second. No EuroScope list with CDM columns is
+needed, nor does CDM have to be allowed on a display type. Non-CDM airports are
+included when they are active for departures in the runway dialog.
+
 The aircraft-scoped schema publishes TOBT, TSAT, TTOT, CTOT, TSAC, ASRT, ASAT,
 de-icing state, TOBT source, flow restriction information, and whether the
 CTOT is manual. The ECFMP restriction field remains in the schema for older

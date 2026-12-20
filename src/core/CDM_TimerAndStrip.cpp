@@ -113,6 +113,8 @@ void CDM::processVsidRequests() {
 }
 
 void CDM::OnTimer(int Counter) {
+    refreshMasterAirports();
+    refreshFlightTimes();
     updateBridge();
     // Repeated, as NeoChat may be loaded after CDM or reloaded
     if (Counter % 10 == 0) neochat::registerCommands();

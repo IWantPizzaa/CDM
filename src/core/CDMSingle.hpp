@@ -451,6 +451,8 @@ class CDM : public EuroScopePlugIn::CPlugIn {
 
     void refreshMasterAirports();
 
+    bool isActiveDepartureAirport(const string& airport);
+
     void refreshFlightTimes();
 
     void processVsidRequests();
