@@ -9,7 +9,7 @@
 
 using namespace pugi;
 
-void CDM::saveData(vector<Plane> mySlotList) {
+void CDM::saveData(vector<Plane> mySlotList, vector<string> airportSnapshot) {
     static std::mutex saveDataMutex;
     std::unique_lock<std::mutex> lock(saveDataMutex, std::try_to_lock);
     if (!lock.owns_lock()) return;
@@ -39,7 +39,6 @@ void CDM::saveData(vector<Plane> mySlotList) {
                                     saved[1] = dataString;
                                     diffDataStored = true;
                                 }
-                                break;
                             }
                         }
                     }
@@ -91,7 +90,7 @@ void CDM::saveData(vector<Plane> mySlotList) {
         slotListSaved = nextSlotListSaved;
         if (!ftpHost.empty()) {
             if (!mySlotList.empty()) {
-                for (const string& airport : getMasterAirports()) {
+                for (string airport : airportSnapshot) {
                     // Type2 -> https://fs.nool.ee/MSFS/VDGS/Specs/DATALINK.txt
                     if (vdgsFileType == "2" || vdgsFileType == "3") {
                         string fileName = dfad + "_" + airport + ".json";

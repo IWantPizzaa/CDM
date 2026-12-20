@@ -111,6 +111,11 @@ vector<string> CDM::getMasterAirports() {
     return masterAirports;
 }
 
+bool CDM::isMasterAirport(const string& airport) {
+    std::lock_guard<std::mutex> lock(masterAirportsMutex);
+    return std::find(masterAirports.begin(), masterAirports.end(), airport) != masterAirports.end();
+}
+
 vector<vector<string>> CDM::getServerMasterAirports() {
     std::lock_guard<std::mutex> lock(pendingMasterAirportsMutex);
     return serverMasterAirports;

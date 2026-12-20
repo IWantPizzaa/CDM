@@ -15,8 +15,10 @@
 // object is a separate, larger effort.
 
 #include <atomic>
+#include <array>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "CDMSingle.hpp"
 #include "src/models/Delay.h"
@@ -130,6 +132,13 @@ inline string deIceTaxiRem3Name = "";
 inline string deIceTaxiRem4Name = "";
 inline string deIceTaxiRem5Name = "";
 
+struct DeIceRemoteConfig {
+    std::array<string, 5> names{};
+    std::array<int, 5> additionalTaxiMinutes{};
+};
+
+inline unordered_map<string, DeIceRemoteConfig> deIceRemoteConfigs;
+
 // Ftp data
 inline string ftpHost;
 inline string ftpUser;
@@ -214,6 +223,8 @@ inline vector<vector<string>> snapshotDeiceList() {
     std::lock_guard<std::mutex> lock(deiceListMutex);
     return deiceList;
 }
+inline std::unordered_set<string> deiceRequestCallsigns;
+inline std::mutex deiceRequestsMutex;
 inline vector<sidInterval> sidIntervalList;
 inline vector<vector<string>> relevantFlights;
 inline std::mutex relevantFlightsMutex;

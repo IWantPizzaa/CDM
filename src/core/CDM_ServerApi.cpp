@@ -725,12 +725,7 @@ void CDM::getNetworkRates() {
                         airspace.erase(std::remove(airspace.begin(), airspace.end(), '"'));
                         airspace.erase(std::remove(airspace.begin(), airspace.end(), '\n'));
                         airspace.erase(std::remove(airspace.begin(), airspace.end(), '\n'));
-                        bool aptFound = false;
-                        for (const string& apt : getMasterAirports()) {
-                            if (apt == airspace) {
-                                aptFound = true;
-                            }
-                        }
+                        const bool aptFound = isMasterAirport(airspace);
                         if (aptFound) {
                             // Get callsign
                             string type = fastWriter.write(data[i]["type"]);
@@ -814,16 +809,20 @@ vector<vector<string>> CDM::getDepAirportPlanes(string airport) {
                 {
                     auto requests = startupRequestsFromFlights(obj);
                     auto pushTaxiRequests = vsidRequestsFromFlights(obj);
+                    auto deiceRequests = deiceRequestsFromFlights(obj);
                     std::lock_guard<std::mutex> lock(startupRequestsMutex);
                     vsidRequests[airport] = std::move(pushTaxiRequests);
                     if (startupRequestsVersion.load() == requestVersion) {
                         startupRequests[airport] = std::move(requests);
                         ++startupRequestsVersion;
                     }
+                    {
+                        std::lock_guard<std::mutex> deiceLock(deiceRequestsMutex);
+                        deiceRequestCallsigns.insert(deiceRequests.begin(), deiceRequests.end());
+                    }
                 }
 
-                const auto masters = getMasterAirports();
-                if (!pilotTobt || find(masters.begin(), masters.end(), airport) == masters.end()) {
+                if (!pilotTobt || !isMasterAirport(airport)) {
                     return planes;
                 }
 
@@ -983,7 +982,7 @@ void CDM::getNetworkTobt(vector<Plane> mySlotList) {
                             (string)fp1.GetGroundState() != "DEPA") {
                             addLogLine("Updating ASRT for: " + plane[0] + " Old: " + prevAsrt + " New: " + plane[3] +
                                        "00");
-                            setFlightStripInfo(fp1, plane[3], 0);
+                            queueFlightStripUpdate(plane[0], plane[3], 0);
                             setCdmSts(plane[0], "REQASRT/NULL");
                         }
                     }
@@ -1017,7 +1016,7 @@ void CDM::getNetworkTobt(vector<Plane> mySlotList) {
                                     if (posPlane != -1) {
                                             slotList.erase(slotList.begin() + posPlane);
                                     }*/
-                                    setFlightStripInfo(fp, plane[1], 2);
+                                    queueFlightStripUpdate(mySlotList[i].callsign, plane[1], 2);
                                     bool found = false;
                                     for (string callsign : reqTobtList) {
                                         if (callsign == mySlotList[i].callsign) {
@@ -1041,7 +1040,7 @@ void CDM::getNetworkTobt(vector<Plane> mySlotList) {
                             if (!fp.IsValid() || !isFlightWithinControllerRange(plane[0])) {
                                 continue;
                             }
-                            setFlightStripInfo(fp, plane[1], 2);
+                            queueFlightStripUpdate(plane[0], plane[1], 2);
                             bool found = false;
                             for (string callsign : reqTobtList) {
                                 if (callsign == plane[0]) {
@@ -1140,11 +1139,9 @@ vector<vector<string>> CDM::getAirportPlanesCdmDataSection(string airport) {
 void CDM::copyServerSavedData(string airport) {
     if (serverEnabled) {
         addLogLine("Called copyServerSavedData...");
-        for (const string& apt : getMasterAirports()) {
-            if (apt == airport) {
-                sendMessage("Airport: " + airport + ". is already MASTER. Sync not possible.");
-                return;
-            }
+        if (isMasterAirport(airport)) {
+            sendMessage("Airport: " + airport + ". is already MASTER. Sync not possible.");
+            return;
         }
 
         /* [callisgn, tobt, tsat, ttot] */
@@ -1187,12 +1184,7 @@ bool CDM::addMasterAirport(string icao) {
     try {
         if (icao.length() == 4) {
             string ATC_Position = ControllerMyself().GetCallsign();
-            bool found = false;
-            for (const string& apt : getMasterAirports()) {
-                if (apt == icao) {
-                    found = true;
-                }
-            }
+            const bool found = isMasterAirport(icao);
             if (!found) {
                 runDetachedTask(&CDM::setMasterAirport, icao, ATC_Position);
             }
@@ -1214,13 +1206,11 @@ bool CDM::clearMasterAirport(string icao) {
         if (icao.length() == 4) {
             string ATC_Position = ControllerMyself().GetCallsign();
             bool found = false;
-            int a = 0;
-            for (const string& apt : getMasterAirports()) {
+            for (string apt : getMasterAirports()) {
                 if (apt == icao) {
                     runDetachedTask(&CDM::removeMasterAirport, icao, ATC_Position);
                     found = true;
                 }
-                a++;
             }
             if (!found) {
                 sendMessage("AIRPORT " + icao + " NOT FOUND");

@@ -105,6 +105,7 @@ CDM::CDM(void)
 
     // Register Tag Item "CDM-EVENT-CTOT"
     RegisterTagItemType("EV-SLOT", TAG_ITEM_EV_CTOT);
+    RegisterTagItemType("EV-SLOT-IND", TAG_ITEM_EV_SLOT_INDICATOR);
     RegisterTagItemFunction("EvSLOT Options", TAG_FUNC_OPT_EvCTOT);
     RegisterTagItemFunction("EvSLOT to MANUAL CTOT", TAG_FUNC_EvCTOTtoCTOT);
     RegisterTagItemFunction("EvSLOT to TOBT", TAG_FUNC_EvCTOTtoTOBT);
@@ -361,6 +362,28 @@ CDM::CDM(void)
         }
         if (deIceRem5 != "") {
             deIceTaxiRem5 = stoi(deIceRem5);
+        }
+
+        deIceRemoteConfigs.clear();
+        const auto deIceRemTaxiNode = startupConfig.child("CDM").child("DeIceRemTaxi");
+        for (const auto& airport : deIceRemTaxiNode.children("Airport")) {
+            string icao = airport.attribute("icao").as_string();
+            boost::to_upper(icao);
+            if (icao.empty()) continue;
+
+            DeIceRemoteConfig config = getDeIceRemoteConfig("");
+            const string airportAttributeNames[] = {"rem1Name", "rem2Name", "rem3Name", "rem4Name", "rem5Name"};
+            const string airportAttributeTimes[] = {"rem1", "rem2", "rem3", "rem4", "rem5"};
+            for (size_t i = 0; i < config.names.size(); ++i) {
+                const auto nameAttribute = airport.attribute(airportAttributeNames[i].c_str());
+                if (nameAttribute) config.names[i] = nameAttribute.as_string();
+
+                const auto timeAttribute = airport.attribute(airportAttributeTimes[i].c_str());
+                if (timeAttribute && *timeAttribute.value() != '\0') {
+                    config.additionalTaxiMinutes[i] = stoi(timeAttribute.value());
+                }
+            }
+            deIceRemoteConfigs[icao] = config;
         }
 
         flashingTOBTend = false;

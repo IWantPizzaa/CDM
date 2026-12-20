@@ -242,6 +242,10 @@ void CDM::RemoveDataFromTfc(string callsign) {
             removedDeice = deiceList.size() != oldSize;
         }
         if (removedDeice && debugMode) sendMessage("[DEBUG MESSAGE] - " + callsign + " REMOVED 16");
+        {
+            std::lock_guard<std::mutex> lock(deiceRequestsMutex);
+            deiceRequestCallsigns.erase(callsign);
+        }
         // Remove from dataSaved
         bool removedSavedData = false;
         {

@@ -50,6 +50,8 @@ void CDM::refreshFlightTimes() {
             double fontSize = 0;
             OnGetTagItem(flightPlan, radarTarget, TAG_ITEM_TSAT, 0, text, &colorCode, &color, &fontSize);
         }
+        processPendingFlightStripUpdates();
+        processPendingDepaStripClears();
     } catch (const std::exception& error) {
         addLogLine("ERROR: Unhandled exception refreshFlightTimes: " + string(error.what()));
     } catch (...) {
@@ -62,6 +64,21 @@ void CDM::refreshFlightTimes() {
 
 void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int ItemCode, int TagData,
                        char sItemString[16], int* pColorCode, COLORREF* pRGB, double* pFontSize) {
+    const auto logTagException = [&](const string& error) {
+        string callsign = "<unavailable>";
+        string annotation = "<unavailable>";
+        try {
+            if (FlightPlan.IsValid()) {
+                const char* flightCallsign = FlightPlan.GetCallsign();
+                if (flightCallsign) callsign = flightCallsign;
+                const char* flightAnnotation = FlightPlan.GetControllerAssignedData().GetFlightStripAnnotation(0);
+                if (flightAnnotation) annotation = flightAnnotation;
+            }
+        } catch (...) {
+        }
+        addLogLine("ERROR: Unhandled exception OnGetTagItem: " + error + " | ItemCode=" + to_string(ItemCode) +
+                   " | callsign=" + callsign + " | annotation0=[" + annotation + "]");
+    };
     try {
         if (ItemCode == TAG_ITEM_TSAT || ItemCode == TAG_ITEM_TSAT_TOBT_DIFF) {
             // Check master status
@@ -126,7 +143,13 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
             static time_t countSaveData = 0;
             if ((timeNow - countSaveData) >= 5) {
                 countSaveData = timeNow;
-                runDetachedTask(&CDM::saveData, slotList);
+                vector<Plane> slotSnapshot = slotList;
+                vector<string> airportSnapshot;
+                {
+                    std::lock_guard<std::mutex> lock(masterAirportsMutex);
+                    airportSnapshot = masterAirports;
+                }
+                runDetachedTask(&CDM::saveData, std::move(slotSnapshot), std::move(airportSnapshot));
             }
             // Refresh <refreshTime> min timers
             if ((timeNow - countNetworkTobt) > refreshTime) {
@@ -162,12 +185,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
             }
 
             if (isCDMairport) {
-                bool master = false;
-                for (const string& apt : getMasterAirports()) {
-                    if (apt == origin) {
-                        master = true;
-                    }
-                }
+                const bool master = isMasterAirport(origin);
                 if (master) {
                     const string currentAsrt = getFlightStripInfo(FlightPlan, 0);
                     string restoredAsrt;
@@ -412,21 +430,36 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                         hour = "0" + hour.substr(0, 1);
                     }
 
-                    bool stsDepa = false;
-                    if ((string)FlightPlan.GetGroundState() == "DEPA") {
-                        stsDepa = true;
-                        setFlightStripInfo(FlightPlan, "", 3);
-                        if (!atotEnabled) {
+                    const string groundState = FlightPlan.GetGroundState();
+                    const bool isPreDepartureGroundState = groundState == "STUP" || groundState == "ST-UP" ||
+                                                           groundState == "PUSH" || groundState == "TAXI";
+                    const string atotMarker = getFlightStripInfo(FlightPlan, 11);
+                    if (master && atotEnabled && isPreDepartureGroundState && !atotMarker.empty()) {
+                        const vector<string> markerValues = split(atotMarker, '|');
+                        const string storedAtot = markerValues.size() == 1 ? markerValues[0] : "";
+                        const bool validAtot = (storedAtot.length() == 4 || storedAtot.length() == 6) &&
+                                               storedAtot.find_first_not_of("0123456789") == string::npos;
+                        if (validAtot && getFlightStripInfo(FlightPlan, 4) == storedAtot) {
                             setFlightStripInfo(FlightPlan, "", 4);
+                            if (aircraftFind && pos < slotList.size() && slotList[pos].ttot == storedAtot) {
+                                slotList[pos].ttot.clear();
+                            }
                         }
+                        setFlightStripInfo(FlightPlan, "", 11);
+                        if (aircraftFind && pos < slotList.size()) {
+                            slotList[pos].atot.clear();
+                        }
+                        PushToOtherControllers(FlightPlan);
+                    }
+
+                    bool stsDepa = false;
+                    if (groundState == "DEPA") {
+                        stsDepa = true;
+                        if (master) queueDepaStripClear(callsign);
                     }
 
                     bool SU_ISSET = false;
-                    if ((string)FlightPlan.GetGroundState() == "STUP" ||
-                        (string)FlightPlan.GetGroundState() == "ST-UP" ||
-                        (string)FlightPlan.GetGroundState() == "PUSH" ||
-                        (string)FlightPlan.GetGroundState() == "TAXI" ||
-                        (string)FlightPlan.GetGroundState() == "DEPA") {
+                    if (isPreDepartureGroundState || groundState == "DEPA") {
                         SU_ISSET = true;
                     }
 
@@ -441,7 +474,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
 
                         // Atot check
                         if (atotEnabled) {
-                            if ((string)FlightPlan.GetGroundState() == "DEPA") {
+                            if (groundState == "DEPA") {
                                 Plane atotState(callsign, EOBT, "", getFlightStripInfo(FlightPlan, 4), "", "", false,
                                                 true, true);
                                 syncAtotFromFlightStrip(FlightPlan, atotState);
@@ -746,6 +779,12 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                                 for (const auto& deice : snapshotDeiceList()) {
                                     if (deice[0] == callsign) {
                                         status = deice[1];
+                                    }
+                                }
+                                if (status.empty()) {
+                                    std::lock_guard<std::mutex> lock(deiceRequestsMutex);
+                                    if (deiceRequestCallsigns.find(callsign) != deiceRequestCallsigns.end()) {
+                                        status = "REQ";
                                     }
                                 }
                                 ItemRGB = TAG_YELLOW;
@@ -1437,7 +1476,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                                 bool TSACNotTSAT = false;
                                 string annotTSAC = getFlightStripInfo(FlightPlan, 1);
                                 if (annotTSAC != "9999") {
-                                    if (!annotTSAC.empty()) {
+                                    if (annotTSAC.length() >= 4) {
                                         string TSAChour = annotTSAC.substr(annotTSAC.length() - 4, 2);
                                         string TSACmin = annotTSAC.substr(annotTSAC.length() - 2, 2);
 
@@ -1475,7 +1514,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                                 bool TSACNotTSAT = false;
                                 string annotTSAC = getFlightStripInfo(FlightPlan, 1);
 
-                                if (!annotTSAC.empty()) {
+                                if (annotTSAC.length() >= 4) {
                                     string TSAChour = annotTSAC.substr(annotTSAC.length() - 4, 2);
                                     string TSACmin = annotTSAC.substr(annotTSAC.length() - 2, 2);
 
@@ -2000,6 +2039,12 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                                         status = deice[1];
                                     }
                                 }
+                                if (status.empty()) {
+                                    std::lock_guard<std::mutex> lock(deiceRequestsMutex);
+                                    if (deiceRequestCallsigns.find(callsign) != deiceRequestCallsigns.end()) {
+                                        status = "REQ";
+                                    }
+                                }
                                 ItemRGB = TAG_YELLOW;
                                 if (status == "STND" && isStandDeiceReady(FlightPlan)) ItemRGB = TAG_GREEN;
                                 strcpy_s(sItemString, 16, status.c_str());
@@ -2157,9 +2202,11 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                             }
                         }
 
-                        bool TSATFind = true;
                         string TSATString = getFlightStripInfo(FlightPlan, 3);
                         string TTOTString = getFlightStripInfo(FlightPlan, 4);
+                        const bool TSATFind = TSATString.length() >= 4;
+                        const bool retainFlight = !TSATString.empty() ||
+                                                  (atotEnabled && !getFlightStripInfo(FlightPlan, 11).empty());
                         if (aircraftFind && (pos < 0 || static_cast<size_t>(pos) >= slotList.size() ||
                                              slotList[pos].callsign != callsign)) {
                             pos = getPlanePosition(callsign);
@@ -2168,12 +2215,8 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                         if (aircraftFind) {
                             syncAtotFromFlightStrip(FlightPlan, slotList[pos]);
                         }
-                        if (TSATString == "" && (!atotEnabled || getFlightStripInfo(FlightPlan, 11).empty())) {
-                            TSATFind = false;
-                        }
-
                         if (aircraftFind) {
-                            if (!TSATFind) {
+                            if (!retainFlight) {
                                 slotList.erase(slotList.begin() + pos);
                                 aircraftFind = false;
                             } else if (TSATString != slotList[pos].tsat || TTOTString != slotList[pos].ttot) {
@@ -2181,7 +2224,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                                 slotList[pos].ttot = TTOTString;
                             }
                         } else {
-                            if (TSATFind) {
+                            if (retainFlight) {
                                 Plane p(callsign, EOBT, TSATString, TTOTString, "", "", hasManualCtot, true, true);
                                 syncAtotFromFlightStrip(FlightPlan, p);
                                 slotList.push_back(p);
@@ -2215,8 +2258,9 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
 
                         // If oldTSAT
                         if (TSATFind) {
-                            string TSAThour = TSATString.substr(TSATString.length() - 6, 2);
-                            string TSATmin = TSATString.substr(TSATString.length() - 4, 2);
+                            const size_t tsatOffset = TSATString.length() >= 6 ? TSATString.length() - 6 : 0;
+                            string TSAThour = TSATString.substr(tsatOffset, 2);
+                            string TSATmin = TSATString.substr(tsatOffset + 2, 2);
 
                             bool oldTSAT = false;
                             bool moreLessFive = false;
@@ -2338,7 +2382,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                             bool TSACNotTSAT = false;
                             string annotTSAC = getFlightStripInfo(FlightPlan, 1);
 
-                            if (!annotTSAC.empty()) {
+                            if (annotTSAC.length() >= 4) {
                                 string TSAChour = annotTSAC.substr(annotTSAC.length() - 4, 2);
                                 string TSACmin = annotTSAC.substr(annotTSAC.length() - 2, 2);
 
@@ -2951,6 +2995,9 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                             } else if (ItemCode == TAG_ITEM_ETOBT) {
                                 ItemRGB = TAG_GREY;
                                 strcpy_s(sItemString, 16, "----");
+                            } else if (ItemCode == TAG_ITEM_TTOT && retainFlight && !TTOTString.empty()) {
+                                ItemRGB = TAG_TTOT;
+                                strcpy_s(sItemString, 16, TTOTString.substr(0, 4).c_str());
                             } else if (ItemCode == TAG_ITEM_FLOW_MESSAGE) {
                                 if (aircraftFind) {
                                     if (slotList[pos].hasManualCtot) {
@@ -3422,12 +3469,7 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
                     }
                 }
 
-                bool master = false;
-                for (const string& apt : getMasterAirports()) {
-                    if (apt == FlightPlan.GetFlightPlanData().GetOrigin()) {
-                        master = true;
-                    }
-                }
+                const bool master = isMasterAirport(FlightPlan.GetFlightPlanData().GetOrigin());
 
                 string EOBTstring = FlightPlan.GetFlightPlanData().GetEstimatedDepartureTime();
                 string EOBTfinal = formatTime(EOBTstring);
@@ -3694,6 +3736,16 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
             }
         }
 
+        if (ItemCode == TAG_ITEM_EV_SLOT_INDICATOR) {
+            const bool hasEventSlot = isEvSlot(callsign);
+            strcpy_s(sItemString, 16, hasEventSlot ? "B" : "");
+            if (hasEventSlot && TAG_GREY != 0xFFFFFFFF) {
+                ItemRGB = TAG_GREY;
+                *pColorCode = TAG_COLOR_RGB_DEFINED;
+                *pRGB = ItemRGB;
+            }
+        }
+
         if (ItemCode == TAG_ITEM_STARTUP_REQUEST) {
             sItemString[0] = '\0';
             StartupRequestState state = StartupRequestState::None;
@@ -3735,8 +3787,8 @@ void CDM::OnGetTagItem(CFlightPlan FlightPlan, CRadarTarget RadarTarget, int Ite
             cacheEntryToStore.rgb = *pRGB;
         }
     } catch (const std::exception& e) {
-        addLogLine("ERROR: Unhandled exception OnGetTagItem: " + (string)e.what());
+        logTagException(e.what());
     } catch (...) {
-        addLogLine("ERROR: Unhandled exception OnGetTagItem");
+        logTagException("unknown exception");
     }
 }
